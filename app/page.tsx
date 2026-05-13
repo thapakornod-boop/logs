@@ -338,7 +338,7 @@ export default function LoginPage() {
             />
             <span className="logo-badge">
               <span className="dot" />
-              STOCK MANAGEMENT
+              LOGS MANAGEMENT
             </span>
           </div>
 
