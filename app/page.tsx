@@ -373,6 +373,7 @@ export default function LoginPage() {
                 className="inp"
                 type={showIdCard ? 'text' : 'password'}
                 inputMode="numeric"
+                  maxLength={13}
                 placeholder="1-xxxx-xxxxx-xx-x"
                 value={idCard}
                 onChange={e => setIdCard(e.target.value)}
