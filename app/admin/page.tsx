@@ -15,6 +15,7 @@ type Log = {
   image_url: string | null
   file_url: string | null
   file_name: string | null
+  assigned_to: string | null
   created_at: string
   updated_at: string
   employee_name?: string
@@ -49,11 +50,12 @@ const FILE_ICONS: Record<string, string> = {
   txt: '📃', pptx: '📊', ppt: '📊',
 }
 
+const ASSIGNEES = ['เฮียหนุ่ม', 'เอก', 'นัท', 'กิ๊ฟ', 'โบ๊ท', 'ปัน']
+
 function getFileIcon(filename: string) {
   const ext = filename.split('.').pop()?.toLowerCase() || ''
   return FILE_ICONS[ext] || '📎'
 }
-
 function getFileExt(filename: string) {
   return filename.split('.').pop()?.toUpperCase() || 'FILE'
 }
@@ -82,6 +84,7 @@ export default function AdminPage() {
   const [sendingComment, setSendingComment] = useState(false)
   const [updatingStatus, setUpdatingStatus] = useState(false)
   const [pendingStatus, setPendingStatus] = useState<string | null>(null)
+  const [pendingAssignee, setPendingAssignee] = useState<string>('')
 
   const [stats, setStats] = useState({
     total: 0, open: 0, in_progress: 0, resolved: 0, closed: 0
@@ -137,6 +140,7 @@ export default function AdminPage() {
   const openLog = async (log: Log) => {
     setSelected(log)
     setPendingStatus(null)
+    setPendingAssignee(log.assigned_to || '')
     setSidebarOpen(false)
     await fetchComments(log.id)
   }
@@ -144,15 +148,21 @@ export default function AdminPage() {
   const closeModal = () => {
     setSelected(null)
     setPendingStatus(null)
+    setPendingAssignee('')
     setNewComment('')
   }
 
-  const updateStatus = async (logId: string, status: string) => {
+  const updateStatus = async (logId: string, status: string, assignedTo: string) => {
+    if (!assignedTo) return
     setUpdatingStatus(true)
-    const { error } = await supabase.from('logs').update({ status, updated_at: new Date().toISOString() }).eq('id', logId)
+    const { error } = await supabase.from('logs').update({
+      status,
+      assigned_to: assignedTo,
+      updated_at: new Date().toISOString()
+    }).eq('id', logId)
     console.log('update error:', error)
-    setSelected(prev => prev ? { ...prev, status } : null)
-    setLogs(prev => prev.map(l => l.id === logId ? { ...l, status } : l))
+    setSelected(prev => prev ? { ...prev, status, assigned_to: assignedTo } : null)
+    setLogs(prev => prev.map(l => l.id === logId ? { ...l, status, assigned_to: assignedTo } : l))
     await fetchStats()
     setUpdatingStatus(false)
   }
@@ -168,8 +178,12 @@ export default function AdminPage() {
 
   const exportCSV = () => {
     const rows = [
-      ['LOG#', 'employee_id', 'ชื่อ', 'หัวข้อ', 'priority', 'status', 'วันที่'],
-      ...logs.map(l => [`LOG-${l.log_number}`, l.employee_id, l.employee_name || '', l.title, PRIORITY_LABEL[l.priority], STATUS_LABEL[l.status], new Date(l.created_at).toLocaleString('th-TH')])
+      ['LOG#', 'employee_id', 'ชื่อ', 'หัวข้อ', 'priority', 'status', 'ผู้รับผิดชอบ', 'วันที่'],
+      ...logs.map(l => [
+        `LOG-${l.log_number}`, l.employee_id, l.employee_name || '', l.title,
+        PRIORITY_LABEL[l.priority], STATUS_LABEL[l.status],
+        l.assigned_to || '-', new Date(l.created_at).toLocaleString('th-TH')
+      ])
     ]
     const csv = rows.map(r => r.map(c => `"${c}"`).join(',')).join('\n')
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
@@ -180,7 +194,9 @@ export default function AdminPage() {
   const handleLogout = () => { localStorage.clear(); router.push('/') }
 
   const formatDate = (iso: string) =>
-    new Date(iso).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+    new Date(iso).toLocaleDateString('th-TH', {
+      day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+    })
 
   const timeAgo = (iso: string) => {
     const diff = Date.now() - new Date(iso).getTime()
@@ -193,11 +209,9 @@ export default function AdminPage() {
 
   const paginated = logs.slice((page - 1) * PER_PAGE, page * PER_PAGE)
   const totalPages = Math.ceil(logs.length / PER_PAGE)
+  const navTo = (t: 'dashboard' | 'logs') => { setTab(t); setSidebarOpen(false) }
 
-  const navTo = (t: 'dashboard' | 'logs') => {
-    setTab(t)
-    setSidebarOpen(false)
-  }
+  const canConfirm = pendingStatus && pendingStatus !== selected?.status && pendingAssignee
 
   return (
     <>
@@ -206,11 +220,7 @@ export default function AdminPage() {
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
         html { -webkit-text-size-adjust: 100%; }
         body { font-family: 'Sarabun', sans-serif; background: #080b12; color: #e2e8f0; overflow-x: hidden; }
-
-        :root {
-          --sidebar-w: 240px;
-          --topbar-h: 56px;
-        }
+        :root { --sidebar-w: 240px; --topbar-h: 56px; }
 
         .layout { min-height: 100vh; background: #080b12; }
         .layout::before {
@@ -221,14 +231,10 @@ export default function AdminPage() {
           background-size: 48px 48px; pointer-events: none; z-index: 0;
         }
 
-        /* ── TOPBAR (mobile) ── */
         .topbar {
-          display: none;
-          position: fixed; top: 0; left: 0; right: 0; height: var(--topbar-h);
-          background: rgba(10,14,26,0.98);
-          border-bottom: 1px solid rgba(56,189,248,0.08);
-          align-items: center; justify-content: space-between;
-          padding: 0 16px; z-index: 30;
+          display: none; position: fixed; top: 0; left: 0; right: 0; height: var(--topbar-h);
+          background: rgba(10,14,26,0.98); border-bottom: 1px solid rgba(56,189,248,0.08);
+          align-items: center; justify-content: space-between; padding: 0 16px; z-index: 30;
         }
         .topbar-logo { height: 26px; object-fit: contain; filter: brightness(1.3); }
         .topbar-right { display: flex; align-items: center; gap: 10px; }
@@ -237,152 +243,61 @@ export default function AdminPage() {
           border-radius: 8px; width: 36px; height: 36px; color: #94a3b8;
           font-size: 16px; cursor: pointer; display: flex; align-items: center; justify-content: center;
         }
-        .topbar-badge {
-          font-size: 10px; font-family: 'IBM Plex Mono', monospace;
-          color: #f87171; background: rgba(239,68,68,0.1);
-          border: 1px solid rgba(239,68,68,0.2); border-radius: 6px;
-          padding: 2px 8px;
-        }
+        .topbar-badge { font-size: 10px; font-family: 'IBM Plex Mono', monospace; color: #f87171; background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.2); border-radius: 6px; padding: 2px 8px; }
 
-        /* ── OVERLAY (mobile) ── */
-        .overlay {
-          display: none; position: fixed; inset: 0;
-          background: rgba(0,0,0,0.6); backdrop-filter: blur(2px);
-          z-index: 19;
-        }
+        .overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); backdrop-filter: blur(2px); z-index: 19; }
         .overlay.open { display: block; }
 
-        /* ── SIDEBAR ── */
         .sidebar {
           position: fixed; top: 0; left: 0; bottom: 0; width: var(--sidebar-w);
-          background: rgba(10,14,26,0.98);
-          border-right: 1px solid rgba(56,189,248,0.08);
-          display: flex; flex-direction: column; padding: 24px 0; z-index: 20;
-          transition: transform 0.25s ease;
+          background: rgba(10,14,26,0.98); border-right: 1px solid rgba(56,189,248,0.08);
+          display: flex; flex-direction: column; padding: 24px 0; z-index: 20; transition: transform 0.25s ease;
         }
-        .sidebar-logo-wrap {
-          padding: 0 20px 24px;
-          border-bottom: 1px solid rgba(255,255,255,0.05); margin-bottom: 16px;
-        }
+        .sidebar-logo-wrap { padding: 0 20px 24px; border-bottom: 1px solid rgba(255,255,255,0.05); margin-bottom: 16px; }
         .sidebar-logo { height: 30px; object-fit: contain; filter: brightness(1.3); }
-        .sidebar-badge {
-          display: inline-flex; align-items: center; gap: 5px;
-          background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.2);
-          border-radius: 20px; padding: 3px 10px;
-          font-size: 10px; font-family: 'IBM Plex Mono', monospace;
-          color: #f87171; margin-top: 8px;
-        }
+        .sidebar-badge { display: inline-flex; align-items: center; gap: 5px; background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.2); border-radius: 20px; padding: 3px 10px; font-size: 10px; font-family: 'IBM Plex Mono', monospace; color: #f87171; margin-top: 8px; }
         .dot-red { width: 5px; height: 5px; border-radius: 50%; background: #f87171; animation: blink 2s ease-in-out infinite; }
         @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
 
-        .nav-item {
-          display: flex; align-items: center; gap: 12px;
-          padding: 11px 20px; margin: 2px 10px; border-radius: 12px;
-          cursor: pointer; font-size: 14px; font-weight: 500; color: #475569;
-          transition: all 0.15s; border: none; background: none;
-          width: calc(100% - 20px); text-align: left;
-        }
+        .nav-item { display: flex; align-items: center; gap: 12px; padding: 11px 20px; margin: 2px 10px; border-radius: 12px; cursor: pointer; font-size: 14px; font-weight: 500; color: #475569; transition: all 0.15s; border: none; background: none; width: calc(100% - 20px); text-align: left; }
         .nav-item:hover { background: rgba(255,255,255,0.04); color: #94a3b8; }
         .nav-item.active { background: rgba(239,68,68,0.08); color: #f87171; border: 1px solid rgba(239,68,68,0.18); }
 
-        .sidebar-bottom {
-          margin-top: auto; padding: 16px 10px 0;
-          border-top: 1px solid rgba(255,255,255,0.05);
-        }
-        .user-card {
-          display: flex; align-items: center; gap: 10px; padding: 10px;
-          border-radius: 12px; background: rgba(255,255,255,0.03); margin-bottom: 8px;
-        }
-        .avatar {
-          width: 34px; height: 34px; border-radius: 50%;
-          background: linear-gradient(135deg, #ef4444, #dc2626);
-          display: flex; align-items: center; justify-content: center;
-          font-size: 14px; font-weight: 700; color: #fff; flex-shrink: 0;
-        }
+        .sidebar-bottom { margin-top: auto; padding: 16px 10px 0; border-top: 1px solid rgba(255,255,255,0.05); }
+        .user-card { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 12px; background: rgba(255,255,255,0.03); margin-bottom: 8px; }
+        .avatar { width: 34px; height: 34px; border-radius: 50%; background: linear-gradient(135deg, #ef4444, #dc2626); display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; color: #fff; flex-shrink: 0; }
         .user-name { font-size: 13px; font-weight: 600; color: #cbd5e1; }
         .user-id { font-size: 11px; color: #475569; font-family: 'IBM Plex Mono', monospace; }
         .user-role { font-size: 10px; color: #f87171; background: rgba(239,68,68,0.1); border-radius: 4px; padding: 1px 6px; display: inline-block; margin-top: 2px; }
-        .btn-logout {
-          width: 100%; padding: 9px; background: rgba(239,68,68,0.08);
-          border: 1px solid rgba(239,68,68,0.15); border-radius: 10px; color: #f87171;
-          font-size: 13px; font-family: 'Sarabun', sans-serif; cursor: pointer; transition: all 0.15s;
-        }
+        .btn-logout { width: 100%; padding: 9px; background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.15); border-radius: 10px; color: #f87171; font-size: 13px; font-family: 'Sarabun', sans-serif; cursor: pointer; transition: all 0.15s; }
         .btn-logout:hover { background: rgba(239,68,68,0.15); }
 
-        /* ── MAIN ── */
-        .main {
-          margin-left: var(--sidebar-w);
-          padding: 32px; position: relative; z-index: 1; min-height: 100vh;
-        }
-
-        /* ── PAGE HEADER ── */
-        .page-header {
-          display: flex; align-items: flex-start; justify-content: space-between;
-          margin-bottom: 24px; gap: 12px; flex-wrap: wrap;
-        }
+        .main { margin-left: var(--sidebar-w); padding: 32px; position: relative; z-index: 1; min-height: 100vh; }
+        .page-header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 24px; gap: 12px; flex-wrap: wrap; }
         .page-title { font-size: 22px; font-weight: 700; color: #f1f5f9; letter-spacing: -0.02em; }
         .page-sub { font-size: 13px; color: #475569; margin-top: 3px; }
-        .btn-export {
-          display: flex; align-items: center; gap: 7px; padding: 10px 16px; border-radius: 12px;
-          border: 1px solid rgba(56,189,248,0.2); background: rgba(56,189,248,0.06);
-          color: #38bdf8; font-size: 13px; font-weight: 600;
-          font-family: 'Sarabun', sans-serif; cursor: pointer; white-space: nowrap; flex-shrink: 0;
-        }
+        .btn-export { display: flex; align-items: center; gap: 7px; padding: 10px 16px; border-radius: 12px; border: 1px solid rgba(56,189,248,0.2); background: rgba(56,189,248,0.06); color: #38bdf8; font-size: 13px; font-weight: 600; font-family: 'Sarabun', sans-serif; cursor: pointer; white-space: nowrap; flex-shrink: 0; }
 
-        /* ── STATS ── */
-        .stats-grid {
-          display: grid;
-          grid-template-columns: repeat(5, 1fr);
-          gap: 10px; margin-bottom: 20px;
-        }
-        .stat-card {
-          background: rgba(15,20,35,0.9); border: 1px solid rgba(56,189,248,0.08);
-          border-radius: 14px; padding: 16px 14px; backdrop-filter: blur(20px);
-        }
+        .stats-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 20px; }
+        .stat-card { background: rgba(15,20,35,0.9); border: 1px solid rgba(56,189,248,0.08); border-radius: 14px; padding: 16px 14px; backdrop-filter: blur(20px); }
         .stat-label { font-size: 10px; color: #475569; font-family: 'IBM Plex Mono', monospace; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.05em; }
         .stat-value { font-size: 26px; font-weight: 700; line-height: 1; }
         .stat-sub { font-size: 11px; color: #334155; margin-top: 3px; }
 
-        /* ── FILTERS ── */
-        .filters {
-          display: grid;
-          grid-template-columns: 1fr 1fr 1fr 2fr;
-          gap: 8px; margin-bottom: 14px;
-        }
-        .sel, .date-inp, .search-inp {
-          background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);
-          border-radius: 10px; padding: 9px 12px; color: #e2e8f0; font-size: 13px;
-          font-family: 'Sarabun', sans-serif; outline: none; width: 100%;
-        }
+        .filters { display: grid; grid-template-columns: 1fr 1fr 1fr 2fr; gap: 8px; margin-bottom: 14px; }
+        .sel, .date-inp, .search-inp { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 9px 12px; color: #e2e8f0; font-size: 13px; font-family: 'Sarabun', sans-serif; outline: none; width: 100%; }
         .sel:focus, .date-inp:focus, .search-inp:focus { border-color: rgba(56,189,248,0.4); }
         .sel option { background: #0f1423; }
 
-        /* ── TABLE (desktop) ── */
-        .table-wrap {
-          background: rgba(15,20,35,0.9); border: 1px solid rgba(56,189,248,0.08);
-          border-radius: 18px; overflow: hidden; backdrop-filter: blur(20px);
-        }
+        .table-wrap { background: rgba(15,20,35,0.9); border: 1px solid rgba(56,189,248,0.08); border-radius: 18px; overflow: hidden; backdrop-filter: blur(20px); }
         .desktop-table { width: 100%; border-collapse: collapse; }
-        .desktop-table th {
-          padding: 12px 14px; text-align: left; font-size: 10px; font-weight: 600; color: #475569;
-          font-family: 'IBM Plex Mono', monospace; letter-spacing: 0.06em; text-transform: uppercase;
-          border-bottom: 1px solid rgba(255,255,255,0.05); white-space: nowrap;
-        }
-        .desktop-table td {
-          padding: 12px 14px; border-bottom: 1px solid rgba(255,255,255,0.04);
-          font-size: 13px; vertical-align: middle;
-        }
+        .desktop-table th { padding: 12px 14px; text-align: left; font-size: 10px; font-weight: 600; color: #475569; font-family: 'IBM Plex Mono', monospace; letter-spacing: 0.06em; text-transform: uppercase; border-bottom: 1px solid rgba(255,255,255,0.05); white-space: nowrap; }
+        .desktop-table td { padding: 12px 14px; border-bottom: 1px solid rgba(255,255,255,0.04); font-size: 13px; vertical-align: middle; }
         .desktop-table tr:last-child td { border-bottom: none; }
         .desktop-table tbody tr:hover td { background: rgba(255,255,255,0.02); cursor: pointer; }
 
-        /* ── CARD LIST (mobile) ── */
         .card-list { display: none; flex-direction: column; gap: 10px; padding: 12px; }
-        .log-card-mobile {
-          background: rgba(20,26,46,0.95); border: 1px solid rgba(56,189,248,0.1);
-          border-radius: 14px; padding: 14px 16px; cursor: pointer;
-          transition: border-color 0.15s, transform 0.1s;
-          -webkit-tap-highlight-color: transparent;
-        }
+        .log-card-mobile { background: rgba(20,26,46,0.95); border: 1px solid rgba(56,189,248,0.1); border-radius: 14px; padding: 14px 16px; cursor: pointer; transition: border-color 0.15s, transform 0.1s; -webkit-tap-highlight-color: transparent; }
         .log-card-mobile:active { transform: scale(0.99); }
         .log-card-mobile:hover { border-color: rgba(56,189,248,0.25); }
         .lcm-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
@@ -393,149 +308,93 @@ export default function AdminPage() {
         .lcm-time { font-size: 11px; color: #334155; font-family: 'IBM Plex Mono', monospace; margin-left: auto; }
 
         .log-id { font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #38bdf8; font-weight: 600; }
-        .badge {
-          display: inline-flex; align-items: center; padding: 3px 9px;
-          border-radius: 20px; font-size: 11px; font-weight: 600; white-space: nowrap;
-        }
-        .title-cell { max-width: 240px; }
+        .badge { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 20px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+        .title-cell { max-width: 220px; }
         .title-text { font-size: 13px; font-weight: 600; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .reporter { font-size: 13px; color: #94a3b8; }
         .time-ago { font-size: 12px; color: #475569; font-family: 'IBM Plex Mono', monospace; }
         .time-urgent { color: #ef4444; font-weight: 600; }
 
-        /* ── PAGINATION ── */
-        .pagination {
-          display: flex; align-items: center; justify-content: space-between;
-          padding: 14px 16px; border-top: 1px solid rgba(255,255,255,0.05); flex-wrap: wrap; gap: 10px;
-        }
+        .assignee-chip { display: inline-flex; align-items: center; gap: 4px; background: rgba(99,102,241,0.1); border: 1px solid rgba(99,102,241,0.25); border-radius: 20px; padding: 2px 8px; font-size: 11px; color: #a5b4fc; font-weight: 600; white-space: nowrap; }
+
+        .pagination { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-top: 1px solid rgba(255,255,255,0.05); flex-wrap: wrap; gap: 10px; }
         .page-info { font-size: 12px; color: #475569; }
         .page-btns { display: flex; gap: 5px; }
-        .page-btn {
-          width: 30px; height: 30px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.08);
-          background: transparent; color: #64748b; font-size: 12px; cursor: pointer;
-          display: flex; align-items: center; justify-content: center;
-          font-family: 'IBM Plex Mono', monospace; transition: all 0.15s;
-        }
+        .page-btn { width: 30px; height: 30px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.08); background: transparent; color: #64748b; font-size: 12px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-family: 'IBM Plex Mono', monospace; transition: all 0.15s; }
         .page-btn:hover { background: rgba(255,255,255,0.05); color: #94a3b8; }
         .page-btn.active { background: rgba(14,165,233,0.15); color: #38bdf8; border-color: rgba(14,165,233,0.3); }
         .page-btn:disabled { opacity: 0.3; cursor: not-allowed; }
 
-        /* ── MODAL ── */
-        .modal-overlay {
-          position: fixed; inset: 0; background: rgba(0,0,0,0.75);
-          backdrop-filter: blur(4px); z-index: 50;
-          display: flex; align-items: flex-end; justify-content: center;
-          padding: 0;
-        }
-        .modal {
-          background: #0d1220; border: 1px solid rgba(56,189,248,0.15);
-          border-radius: 24px 24px 0 0; width: 100%; max-width: 100%;
-          max-height: 92vh; overflow-y: auto;
-          box-shadow: 0 -8px 40px rgba(0,0,0,0.6);
-        }
-        .modal-header {
-          padding: 20px 20px 14px;
-          border-bottom: 1px solid rgba(255,255,255,0.06);
-          display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
-          position: sticky; top: 0; background: #0d1220; z-index: 1;
-        }
-        .modal-handle {
-          width: 36px; height: 4px; border-radius: 2px;
-          background: rgba(255,255,255,0.1); margin: 0 auto 14px;
-        }
+        /* MODAL */
+        .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.75); backdrop-filter: blur(4px); z-index: 50; display: flex; align-items: flex-end; justify-content: center; }
+        .modal { background: #0d1220; border: 1px solid rgba(56,189,248,0.15); border-radius: 24px 24px 0 0; width: 100%; max-width: 100%; max-height: 92vh; overflow-y: auto; box-shadow: 0 -8px 40px rgba(0,0,0,0.6); }
+        .modal-handle { width: 36px; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.1); margin: 14px auto 0; }
+        .modal-header { padding: 16px 20px 14px; border-bottom: 1px solid rgba(255,255,255,0.06); display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; position: sticky; top: 0; background: #0d1220; z-index: 1; }
         .modal-log-id { font-size: 11px; color: #38bdf8; font-family: 'IBM Plex Mono', monospace; margin-bottom: 3px; }
         .modal-title { font-size: 16px; font-weight: 700; color: #f1f5f9; line-height: 1.3; }
-        .btn-close {
-          background: rgba(255,255,255,0.05); border: none; border-radius: 8px;
-          width: 30px; height: 30px; color: #64748b; cursor: pointer;
-          display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-        }
-        .modal-body { padding: 16px 20px 32px; }
+        .btn-close { background: rgba(255,255,255,0.05); border: none; border-radius: 8px; width: 30px; height: 30px; color: #64748b; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 14px; }
+        .modal-body { padding: 16px 20px 40px; }
         .modal-section { margin-bottom: 18px; }
-        .modal-label {
-          font-size: 10px; color: #475569; font-family: 'IBM Plex Mono', monospace;
-          text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 8px;
-        }
+        .modal-label { font-size: 10px; color: #475569; font-family: 'IBM Plex Mono', monospace; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 8px; }
         .modal-text { font-size: 14px; color: #cbd5e1; line-height: 1.6; }
         .modal-meta { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; align-items: center; }
         .modal-img { width: 100%; border-radius: 12px; object-fit: contain; max-height: 220px; }
 
-        /* File chip in modal */
-        .file-chip {
-          display: flex; align-items: center; gap: 10px;
-          background: rgba(56,189,248,0.06); border: 1px solid rgba(56,189,248,0.2);
-          border-radius: 12px; padding: 12px 14px;
-          text-decoration: none; transition: background 0.15s, border-color 0.15s;
-          cursor: pointer;
-        }
+        .file-chip { display: flex; align-items: center; gap: 10px; background: rgba(56,189,248,0.06); border: 1px solid rgba(56,189,248,0.2); border-radius: 12px; padding: 12px 14px; text-decoration: none; transition: all 0.15s; cursor: pointer; }
         .file-chip:hover { background: rgba(56,189,248,0.1); border-color: rgba(56,189,248,0.35); }
         .file-chip-icon { font-size: 26px; flex-shrink: 0; }
         .file-chip-name { font-size: 13px; color: #7dd3fc; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
         .file-chip-hint { font-size: 11px; color: #38bdf8; margin-top: 2px; }
-        .file-chip-ext {
-          font-size: 10px; color: #38bdf8; font-family: 'IBM Plex Mono', monospace;
-          background: rgba(56,189,248,0.12); border-radius: 5px; padding: 2px 7px; flex-shrink: 0;
-        }
+        .file-chip-ext { font-size: 10px; color: #38bdf8; font-family: 'IBM Plex Mono', monospace; background: rgba(56,189,248,0.12); border-radius: 5px; padding: 2px 7px; flex-shrink: 0; }
 
-        /* Status grid */
-        .status-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-        .status-btn {
-          padding: 11px 8px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.07);
-          background: rgba(255,255,255,0.02); color: #64748b; font-size: 13px;
-          font-family: 'Sarabun', sans-serif; cursor: pointer; transition: all 0.15s; text-align: center;
+        /* Status + Assign section */
+        .status-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+        .status-btn { padding: 11px 8px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.07); background: rgba(255,255,255,0.02); color: #64748b; font-size: 13px; font-family: 'Sarabun', sans-serif; cursor: pointer; transition: all 0.15s; text-align: center; }
+        .status-btn.selected { border-color: var(--sc); background: color-mix(in srgb, var(--sc) 12%, transparent); color: var(--sc); font-weight: 600; }
+
+        /* Assignee dropdown */
+        .assign-wrap { margin-bottom: 12px; }
+        .assign-label { font-size: 10px; color: #475569; font-family: 'IBM Plex Mono', monospace; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 6px; }
+        .assign-sel {
+          width: 100%; background: rgba(99,102,241,0.06); border: 1px solid rgba(99,102,241,0.2);
+          border-radius: 10px; padding: 10px 14px; color: #e2e8f0; font-size: 14px;
+          font-family: 'Sarabun', sans-serif; outline: none; cursor: pointer; transition: border-color 0.2s;
+          appearance: none; -webkit-appearance: none;
+          background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%236366f1' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+          background-repeat: no-repeat; background-position: right 14px center;
+          padding-right: 36px;
         }
-        .status-btn.selected {
-          border-color: var(--sc);
-          background: color-mix(in srgb, var(--sc) 12%, transparent);
-          color: var(--sc); font-weight: 600;
-        }
+        .assign-sel:focus { border-color: rgba(99,102,241,0.5); box-shadow: 0 0 0 3px rgba(99,102,241,0.08); }
+        .assign-sel option { background: #0f1423; }
+        .assign-sel.empty { color: #475569; }
 
         /* Confirm bar */
         .confirm-bar {
-          margin-top: 10px; padding: 12px 14px;
-          background: rgba(14,165,233,0.06); border: 1px solid rgba(14,165,233,0.2);
-          border-radius: 12px; display: flex; align-items: center;
-          justify-content: space-between; gap: 10px; flex-wrap: wrap;
+          padding: 14px 16px; background: rgba(14,165,233,0.05);
+          border: 1px solid rgba(14,165,233,0.18); border-radius: 12px;
           animation: fadeIn 0.15s ease;
         }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
-        .confirm-text { font-size: 13px; color: #94a3b8; }
-        .confirm-btns { display: flex; gap: 8px; }
-        .btn-cancel-sm {
-          padding: 7px 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08);
-          background: transparent; color: #64748b; font-size: 12px; cursor: pointer;
-          font-family: 'Sarabun', sans-serif;
-        }
-        .btn-confirm {
-          padding: 7px 16px; border-radius: 8px; border: none; color: #fff;
-          font-size: 12px; font-weight: 700; font-family: 'Sarabun', sans-serif;
-          cursor: pointer; display: flex; align-items: center; gap: 6px;
-        }
-        .btn-confirm:disabled { opacity: 0.5; }
+        .confirm-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+        .confirm-text { font-size: 13px; color: #94a3b8; line-height: 1.5; }
+        .confirm-summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .confirm-btns { display: flex; gap: 8px; flex-shrink: 0; }
+        .btn-cancel-sm { padding: 8px 14px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08); background: transparent; color: #64748b; font-size: 12px; cursor: pointer; font-family: 'Sarabun', sans-serif; }
+        .btn-confirm { padding: 8px 18px; border-radius: 8px; border: none; color: #fff; font-size: 13px; font-weight: 700; font-family: 'Sarabun', sans-serif; cursor: pointer; display: flex; align-items: center; gap: 6px; transition: opacity 0.15s; }
+        .btn-confirm:disabled { opacity: 0.4; cursor: not-allowed; }
+        .warn-text { font-size: 12px; color: #f87171; margin-top: 6px; }
 
         /* Comments */
         .comment-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
-        .comment-item {
-          background: rgba(14,165,233,0.05); border: 1px solid rgba(14,165,233,0.14);
-          border-radius: 12px; padding: 11px 13px;
-        }
+        .comment-item { background: rgba(14,165,233,0.05); border: 1px solid rgba(14,165,233,0.14); border-radius: 12px; padding: 11px 13px; }
         .comment-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; }
         .comment-author { font-size: 11px; font-weight: 600; color: #38bdf8; font-family: 'IBM Plex Mono', monospace; }
         .comment-time { font-size: 10px; color: #334155; }
         .comment-text { font-size: 13px; color: #94a3b8; line-height: 1.5; }
         .comment-input-wrap { display: flex; gap: 8px; }
-        .comment-inp {
-          flex: 1; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);
-          border-radius: 12px; padding: 10px 13px; color: #e2e8f0; font-size: 13px;
-          font-family: 'Sarabun', sans-serif; outline: none;
-        }
+        .comment-inp { flex: 1; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 10px 13px; color: #e2e8f0; font-size: 13px; font-family: 'Sarabun', sans-serif; outline: none; }
         .comment-inp:focus { border-color: rgba(56,189,248,0.4); }
-        .btn-send {
-          padding: 10px 16px; border-radius: 12px; border: none;
-          background: linear-gradient(135deg, #0ea5e9, #2563eb);
-          color: #fff; font-size: 13px; font-weight: 600;
-          font-family: 'Sarabun', sans-serif; cursor: pointer; white-space: nowrap;
-        }
+        .btn-send { padding: 10px 16px; border-radius: 12px; border: none; background: linear-gradient(135deg, #0ea5e9, #2563eb); color: #fff; font-size: 13px; font-weight: 600; font-family: 'Sarabun', sans-serif; cursor: pointer; white-space: nowrap; }
         .btn-send:disabled { opacity: 0.5; }
 
         /* Dashboard */
@@ -554,12 +413,10 @@ export default function AdminPage() {
         .spinner { width: 16px; height: 16px; border: 2px solid rgba(255,255,255,0.25); border-top-color: #fff; border-radius: 50%; animation: spin 0.7s linear infinite; }
         .loading-row { display: flex; align-items: center; justify-content: center; padding: 48px; gap: 10px; color: #475569; }
 
-        /* ── RESPONSIVE ── */
         @media (max-width: 900px) {
           .stats-grid { grid-template-columns: repeat(3, 1fr); }
           .filters { grid-template-columns: 1fr 1fr; }
         }
-
         @media (max-width: 768px) {
           .topbar { display: flex; }
           .sidebar { transform: translateX(-100%); top: 0; }
@@ -575,7 +432,6 @@ export default function AdminPage() {
           .page-title { font-size: 18px; }
           .btn-export span { display: none; }
         }
-
         @media (max-width: 480px) {
           .stats-grid { grid-template-columns: repeat(2, 1fr); }
           .filters { grid-template-columns: 1fr; }
@@ -584,35 +440,27 @@ export default function AdminPage() {
       `}</style>
 
       <div className="layout">
-
-        {/* ── TOPBAR (mobile) ── */}
         <header className="topbar">
           <button className="hamburger" onClick={() => setSidebarOpen(o => !o)}>☰</button>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img className="topbar-logo" src="https://i.postimg.cc/RVy6cmjv/RSM-group-logo-outline-1.png" alt="RSM" />
-          <div className="topbar-right">
-            <span className="topbar-badge">ADMIN</span>
-          </div>
+          <div className="topbar-right"><span className="topbar-badge">ADMIN</span></div>
         </header>
 
-        {/* Overlay */}
         <div className={`overlay ${sidebarOpen ? 'open' : ''}`} onClick={() => setSidebarOpen(false)} />
 
-        {/* ── SIDEBAR ── */}
         <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
           <div className="sidebar-logo-wrap">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img className="sidebar-logo" src="https://i.postimg.cc/RVy6cmjv/RSM-group-logo-outline-1.png" alt="RSM" />
             <div className="sidebar-badge"><span className="dot-red" /> ADMIN PANEL</div>
           </div>
-
           <button className={`nav-item ${tab === 'dashboard' ? 'active' : ''}`} onClick={() => navTo('dashboard')}>
             <span style={{ fontSize: 16 }}>📊</span> Dashboard
           </button>
           <button className={`nav-item ${tab === 'logs' ? 'active' : ''}`} onClick={() => navTo('logs')}>
             <span style={{ fontSize: 16 }}>📋</span> จัดการเคสทั้งหมด
           </button>
-
           <div className="sidebar-bottom">
             <div className="user-card">
               <div className="avatar">{adminName.charAt(0)}</div>
@@ -626,7 +474,6 @@ export default function AdminPage() {
           </div>
         </aside>
 
-        {/* ── MAIN ── */}
         <main className="main">
 
           {/* DASHBOARD */}
@@ -638,7 +485,6 @@ export default function AdminPage() {
                   <div className="page-sub">ภาพรวมสถานะเคสทั้งหมดในระบบ</div>
                 </div>
               </div>
-
               <div className="stats-grid">
                 {[
                   { label: 'ทั้งหมด', value: stats.total, color: '#38bdf8' },
@@ -654,7 +500,6 @@ export default function AdminPage() {
                   </div>
                 ))}
               </div>
-
               <div className="dash-grid">
                 <div className="dash-card">
                   <div className="dash-card-title">สัดส่วนตามสถานะ</div>
@@ -673,7 +518,6 @@ export default function AdminPage() {
                     </div>
                   ))}
                 </div>
-
                 <div className="dash-card">
                   <div className="dash-card-title">เคสรอดำเนินการล่าสุด</div>
                   {logs.filter(l => l.status === 'open').slice(0, 5).map(l => (
@@ -683,12 +527,7 @@ export default function AdminPage() {
                         <div style={{ fontSize: 13, color: '#f1f5f9', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.title}</div>
                         <div style={{ fontSize: 11, color: '#475569', fontFamily: 'IBM Plex Mono, monospace' }}>LOG-{l.log_number} · {l.employee_name}</div>
                       </div>
-                      <span className="badge" style={{
-                        background: `color-mix(in srgb, ${PRIORITY_COLOR[l.priority]} 12%, transparent)`,
-                        color: PRIORITY_COLOR[l.priority],
-                        border: `1px solid color-mix(in srgb, ${PRIORITY_COLOR[l.priority]} 25%, transparent)`,
-                        flexShrink: 0
-                      }}>{PRIORITY_LABEL[l.priority]}</span>
+                      <span className="badge" style={{ background: `color-mix(in srgb, ${PRIORITY_COLOR[l.priority]} 12%, transparent)`, color: PRIORITY_COLOR[l.priority], border: `1px solid color-mix(in srgb, ${PRIORITY_COLOR[l.priority]} 25%, transparent)`, flexShrink: 0 }}>{PRIORITY_LABEL[l.priority]}</span>
                     </div>
                   ))}
                   {logs.filter(l => l.status === 'open').length === 0 && (
@@ -707,11 +546,8 @@ export default function AdminPage() {
                   <div className="page-title">จัดการเคสทั้งหมด</div>
                   <div className="page-sub">คลิกที่เคสเพื่อดูรายละเอียด เปลี่ยนสถานะ และตอบกลับ</div>
                 </div>
-                <button className="btn-export" onClick={exportCSV}>
-                  ⬇ <span>Export CSV</span>
-                </button>
+                <button className="btn-export" onClick={exportCSV}>⬇ <span>Export CSV</span></button>
               </div>
-
               <div className="filters">
                 <select className="sel" value={filterStatus} onChange={e => { setFilterStatus(e.target.value); setPage(1) }}>
                   <option value="all">สถานะ: ทั้งหมด</option>
@@ -741,12 +577,11 @@ export default function AdminPage() {
                   <div className="empty-state"><div className="empty-icon">📭</div><div>ไม่พบเคสที่ตรงกัน</div></div>
                 ) : (
                   <>
-                    {/* Desktop table */}
                     <table className="desktop-table">
                       <thead>
                         <tr>
                           <th>ID</th><th>ความสำคัญ</th><th>สถานะ</th>
-                          <th>หัวข้อ</th><th>ผู้แจ้ง</th><th>ไฟล์</th><th>รอ</th>
+                          <th>หัวข้อ</th><th>ผู้แจ้ง</th><th>ผู้รับผิดชอบ</th><th>ไฟล์</th><th>รอ</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -761,6 +596,11 @@ export default function AdminPage() {
                               <td className="title-cell"><div className="title-text">{log.title}</div></td>
                               <td><span className="reporter">{log.employee_name}</span></td>
                               <td>
+                                {log.assigned_to
+                                  ? <span className="assignee-chip">👤 {log.assigned_to}</span>
+                                  : <span style={{ fontSize: 12, color: '#334155' }}>-</span>}
+                              </td>
+                              <td>
                                 <div style={{ display: 'flex', gap: 4 }}>
                                   {log.image_url && <span title="มีรูปภาพ" style={{ fontSize: 14 }}>🖼</span>}
                                   {log.file_name && <span title={log.file_name} style={{ fontSize: 14 }}>{getFileIcon(log.file_name)}</span>}
@@ -773,7 +613,6 @@ export default function AdminPage() {
                       </tbody>
                     </table>
 
-                    {/* Mobile card list */}
                     <div className="card-list">
                       {paginated.map(log => {
                         const mins = Math.floor((Date.now() - new Date(log.created_at).getTime()) / 60000)
@@ -787,11 +626,9 @@ export default function AdminPage() {
                               </div>
                               <span className="badge" style={{ background: `color-mix(in srgb, ${STATUS_COLOR[log.status]} 12%, transparent)`, color: STATUS_COLOR[log.status], border: `1px solid color-mix(in srgb, ${STATUS_COLOR[log.status]} 25%, transparent)`, flexShrink: 0 }}>{STATUS_LABEL[log.status]}</span>
                             </div>
-                            {/* File indicators on mobile card */}
-                            {(log.image_url || log.file_name) && (
-                              <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
-                                {log.image_url && <span style={{ fontSize: 12, color: '#64748b' }}>🖼 รูปภาพ</span>}
-                                {log.file_name && <span style={{ fontSize: 12, color: '#64748b' }}>{getFileIcon(log.file_name)} {log.file_name}</span>}
+                            {log.assigned_to && (
+                              <div style={{ marginBottom: 6 }}>
+                                <span className="assignee-chip">👤 {log.assigned_to}</span>
                               </div>
                             )}
                             <div className="lcm-bottom">
@@ -805,7 +642,6 @@ export default function AdminPage() {
                     </div>
                   </>
                 )}
-
                 {!loading && logs.length > 0 && (
                   <div className="pagination">
                     <div className="page-info">แสดง {Math.min((page-1)*PER_PAGE+1, logs.length)}–{Math.min(page*PER_PAGE, logs.length)} จาก {logs.length}</div>
@@ -825,13 +661,13 @@ export default function AdminPage() {
         </main>
       </div>
 
-      {/* ── MODAL ── */}
+      {/* MODAL */}
       {selected && (
         <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) closeModal() }}>
           <div className="modal">
+            <div className="modal-handle" />
             <div className="modal-header">
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div className="modal-handle" />
                 <div className="modal-log-id">LOG-{selected.log_number}</div>
                 <div className="modal-title">{selected.title}</div>
               </div>
@@ -843,6 +679,9 @@ export default function AdminPage() {
                 <span className="badge" style={{ background: `color-mix(in srgb, ${PRIORITY_COLOR[selected.priority]} 12%, transparent)`, color: PRIORITY_COLOR[selected.priority], border: `1px solid color-mix(in srgb, ${PRIORITY_COLOR[selected.priority]} 25%, transparent)` }}>{PRIORITY_LABEL[selected.priority]}</span>
                 <span style={{ fontSize: 12, color: '#64748b' }}>👤 {selected.employee_name} ({selected.employee_id})</span>
                 <span style={{ fontSize: 11, color: '#334155', fontFamily: 'IBM Plex Mono, monospace' }}>{formatDate(selected.created_at)}</span>
+                {selected.assigned_to && (
+                  <span className="assignee-chip">🛠 {selected.assigned_to}</span>
+                )}
               </div>
 
               <div className="modal-section">
@@ -850,7 +689,6 @@ export default function AdminPage() {
                 <div className="modal-text">{selected.detail}</div>
               </div>
 
-              {/* รูปภาพแนบ */}
               {selected.image_url && (
                 <div className="modal-section">
                   <div className="modal-label">รูปภาพแนบ</div>
@@ -859,7 +697,6 @@ export default function AdminPage() {
                 </div>
               )}
 
-              {/* ไฟล์แนบ */}
               {selected.file_url && selected.file_name && (
                 <div className="modal-section">
                   <div className="modal-label">ไฟล์แนบ</div>
@@ -874,6 +711,7 @@ export default function AdminPage() {
                 </div>
               )}
 
+              {/* ── เปลี่ยนสถานะ + เลือกผู้รับผิดชอบ ── */}
               <div className="modal-section">
                 <div className="modal-label">เปลี่ยนสถานะ</div>
                 <div className="status-grid">
@@ -889,25 +727,70 @@ export default function AdminPage() {
                   ))}
                 </div>
 
+                {/* Assignee dropdown — แสดงเสมอเมื่อมี pendingStatus หรือ assigned แล้ว */}
+                {(pendingStatus || selected.assigned_to) && (
+                  <div className="assign-wrap">
+                    <div className="assign-label">👤 ผู้รับผิดชอบ / ผู้ดำเนินการ</div>
+                    <select
+                      className={`assign-sel ${!pendingAssignee ? 'empty' : ''}`}
+                      value={pendingAssignee}
+                      onChange={e => setPendingAssignee(e.target.value)}
+                    >
+                      <option value="">-- เลือกผู้รับผิดชอบ --</option>
+                      {ASSIGNEES.map(name => (
+                        <option key={name} value={name}>{name}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {/* Confirm bar */}
                 {pendingStatus && pendingStatus !== selected.status && (
                   <div className="confirm-bar">
-                    <div className="confirm-text">
-                      เปลี่ยนเป็น <span style={{ color: STATUS_COLOR[pendingStatus], fontWeight: 700 }}>{STATUS_LABEL[pendingStatus]}</span> ?
-                    </div>
-                    <div className="confirm-btns">
-                      <button className="btn-cancel-sm" onClick={() => setPendingStatus(null)}>ยกเลิก</button>
-                      <button className="btn-confirm"
-                        style={{ background: `color-mix(in srgb, ${STATUS_COLOR[pendingStatus]} 80%, #1e293b)` }}
-                        onClick={async () => { await updateStatus(selected.id, pendingStatus); setPendingStatus(null) }}
-                        disabled={updatingStatus}
-                      >
-                        {updatingStatus ? <><div className="spinner" style={{ width: 12, height: 12 }} /> บันทึก...</> : '✓ ยืนยัน'}
-                      </button>
+                    <div className="confirm-top">
+                      <div>
+                        <div className="confirm-summary">
+                          <span style={{ fontSize: 13, color: '#94a3b8' }}>เปลี่ยนเป็น</span>
+                          <span className="badge" style={{ background: `color-mix(in srgb, ${STATUS_COLOR[pendingStatus]} 12%, transparent)`, color: STATUS_COLOR[pendingStatus], border: `1px solid color-mix(in srgb, ${STATUS_COLOR[pendingStatus]} 25%, transparent)` }}>
+                            {STATUS_LABEL[pendingStatus]}
+                          </span>
+                          {pendingAssignee && (
+                            <>
+                              <span style={{ fontSize: 13, color: '#94a3b8' }}>โดย</span>
+                              <span className="assignee-chip">👤 {pendingAssignee}</span>
+                            </>
+                          )}
+                        </div>
+                        {!pendingAssignee && (
+                          <div className="warn-text">⚠ กรุณาเลือกผู้รับผิดชอบก่อนยืนยัน</div>
+                        )}
+                      </div>
+                      <div className="confirm-btns">
+                        <button className="btn-cancel-sm" onClick={() => { setPendingStatus(null); setPendingAssignee(selected.assigned_to || '') }}>
+                          ยกเลิก
+                        </button>
+                        <button
+                          className="btn-confirm"
+                          style={{ background: canConfirm ? `color-mix(in srgb, ${STATUS_COLOR[pendingStatus]} 80%, #1e293b)` : '#334155' }}
+                          onClick={async () => {
+                            if (!canConfirm) return
+                            await updateStatus(selected.id, pendingStatus, pendingAssignee)
+                            setPendingStatus(null)
+                          }}
+                          disabled={!canConfirm || updatingStatus}
+                        >
+                          {updatingStatus
+                            ? <><div className="spinner" style={{ width: 13, height: 13 }} /> บันทึก...</>
+                            : '✓ ยืนยัน'
+                          }
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}
               </div>
 
+              {/* Comments */}
               <div className="modal-section">
                 <div className="modal-label">ตอบกลับ / บันทึกการดำเนินการ</div>
                 {comments.length > 0 ? (
@@ -934,6 +817,7 @@ export default function AdminPage() {
                   </button>
                 </div>
               </div>
+
             </div>
           </div>
         </div>
