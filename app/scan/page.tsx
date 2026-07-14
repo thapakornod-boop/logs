@@ -420,7 +420,7 @@ export default function ScanPage() {
           <div className="sidebar-logo-wrap">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img className="sidebar-logo" src="https://i.postimg.cc/RVy6cmjv/RSM-group-logo-outline-1.png" alt="RSM" />
-            <div className="sidebar-badge"><span className="dot" /> STOCK MANAGEMENT</div>
+            <div className="sidebar-badge"><span className="dot" /> LOG</div>
           </div>
           <button className={`nav-item ${tab === 'new' ? 'active' : ''}`} onClick={() => navTo('new')}>
             <span style={{ fontSize: 16 }}>📝</span> แจ้งเคส
