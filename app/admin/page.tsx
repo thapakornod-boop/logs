@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect,useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase'
 
@@ -25,7 +25,11 @@ type Comment = {
   id: string
   log_id: string
   admin_id: string
+  sender_type?: string
+  sender_name?: string | null
   message: string
+  attachment_url?: string | null
+  attachment_name?: string | null
   created_at: string
 }
 
@@ -61,6 +65,14 @@ function getFileExt(filename: string) {
 }
 
 export default function AdminPage() {
+const commentFileRef = useRef<HTMLInputElement>(null)
+const [commentFile, setCommentFile] = useState<File | null>(null)
+const [uploadingComment, setUploadingComment] = useState(false)
+
+
+
+
+
   const router = useRouter()
   const supabase = createClient()
 
@@ -167,14 +179,43 @@ export default function AdminPage() {
     setUpdatingStatus(false)
   }
 
-  const sendComment = async () => {
-    if (!newComment.trim() || !selected) return
-    setSendingComment(true)
-    await supabase.from('log_comments').insert({ log_id: selected.id, admin_id: adminId, message: newComment.trim() })
-    setNewComment('')
-    await fetchComments(selected.id)
-    setSendingComment(false)
+ const sendComment = async () => {
+  if ((!newComment.trim() && !commentFile) || !selected) return
+  setSendingComment(true)
+
+  let attachment_url: string | null = null
+  let attachment_name: string | null = null
+
+  if (commentFile) {
+    setUploadingComment(true)
+    const safeName = commentFile.name.replace(/[^a-zA-Z0-9._-]/g, '_')
+    const path = `comments/${selected.id}/${Date.now()}_${safeName}`
+    const { error: upErr } = await supabase.storage
+      .from('log-images')
+      .upload(path, commentFile, { upsert: true })
+    if (!upErr) {
+      const { data: urlData } = supabase.storage.from('log-images').getPublicUrl(path)
+      attachment_url = urlData.publicUrl
+      attachment_name = commentFile.name
+    }
+    setUploadingComment(false)
   }
+
+  await supabase.from('log_comments').insert({
+    log_id: selected.id,
+    admin_id: adminId,
+    message: newComment.trim() || (attachment_name ? `แนบไฟล์: ${attachment_name}` : ''),
+    sender_type: 'admin',
+    sender_name: adminName,
+    attachment_url,
+    attachment_name,
+  })
+
+  setNewComment('')
+  setCommentFile(null)
+  await fetchComments(selected.id)
+  setSendingComment(false)
+}
 
   const exportCSV = () => {
     const rows = [
@@ -795,27 +836,49 @@ export default function AdminPage() {
                 <div className="modal-label">ตอบกลับ / บันทึกการดำเนินการ</div>
                 {comments.length > 0 ? (
                   <div className="comment-list">
-                    {comments.map(c => (
-                      <div className="comment-item" key={c.id}>
-                        <div className="comment-header">
-                          <span className="comment-author">🛡 {c.admin_id}</span>
-                          <span className="comment-time">{formatDate(c.created_at)}</span>
-                        </div>
-                        <div className="comment-text">{c.message}</div>
-                      </div>
-                    ))}
+               {comments.map(c => (
+  <div className="comment-item" key={c.id}>
+    <div className="comment-header">
+      <span className="comment-author">🛡 {c.sender_name || c.admin_id}</span>
+      <span className="comment-time">{formatDate(c.created_at)}</span>
+    </div>
+    {c.message && <div className="comment-text">{c.message}</div>}
+    {c.attachment_url && c.attachment_name && (
+      <a href={c.attachment_url} target="_blank" rel="noreferrer" className="file-chip" style={{ marginTop: 8 }}>
+        <span className="file-chip-icon">{getFileIcon(c.attachment_name)}</span>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="file-chip-name">{c.attachment_name}</div>
+          <div className="file-chip-hint">คลิกเพื่อเปิด / ดาวน์โหลด ↓</div>
+        </div>
+        <span className="file-chip-ext">{getFileExt(c.attachment_name)}</span>
+      </a>
+    )}
+  </div>
+))}
                   </div>
                 ) : (
                   <div style={{ fontSize: 13, color: '#334155', marginBottom: 12 }}>ยังไม่มีการตอบกลับ</div>
                 )}
-                <div className="comment-input-wrap">
-                  <input className="comment-inp" placeholder="พิมพ์ข้อความตอบกลับ..."
-                    value={newComment} onChange={e => setNewComment(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter') sendComment() }} />
-                  <button className="btn-send" onClick={sendComment} disabled={sendingComment || !newComment.trim()}>
-                    {sendingComment ? <div className="spinner" /> : 'ส่ง'}
-                  </button>
-                </div>
+        <div className="comment-input-wrap" style={{ flexWrap: 'wrap' }}>
+  <input className="comment-inp" placeholder="พิมพ์ข้อความตอบกลับ..."
+    value={newComment} onChange={e => setNewComment(e.target.value)}
+    onKeyDown={e => { if (e.key === 'Enter') sendComment() }} />
+  <button
+    onClick={() => commentFileRef.current?.click()}
+    style={{ background: 'rgba(56,189,248,0.08)', border: '1px solid rgba(56,189,248,0.2)', borderRadius: 12, width: 42, color: '#38bdf8', cursor: 'pointer', fontSize: 16 }}
+  >📎</button>
+  <input ref={commentFileRef} type="file" style={{ display: 'none' }}
+    onChange={e => { const f = e.target.files?.[0]; if (f) setCommentFile(f) }} />
+  <button className="btn-send" onClick={sendComment} disabled={sendingComment || (!newComment.trim() && !commentFile)}>
+    {sendingComment ? <div className="spinner" /> : 'ส่ง'}
+  </button>
+</div>
+{commentFile && (
+  <div style={{ fontSize: 12, color: '#7dd3fc', marginTop: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
+    {getFileIcon(commentFile.name)} {commentFile.name}
+    <button onClick={() => setCommentFile(null)} style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer' }}>✕</button>
+  </div>
+)}
               </div>
 
             </div>

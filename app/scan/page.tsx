@@ -24,6 +24,8 @@ type Comment = {
   sender_type: string
   sender_name: string | null
   message: string
+  attachment_url?: string | null
+  attachment_name?: string | null
   created_at: string
 }
 
@@ -647,23 +649,35 @@ export default function ScanPage() {
                   <div style={{ fontSize: 13, color: '#334155', padding: '10px 0 12px' }}>ยังไม่มีข้อความ — ส่งข้อความถึงแอดมินได้เลยครับ</div>
                 ) : (
                   <div className="comment-list">
-                    {comments.map(c => {
-                      const isUser = c.sender_type === 'user'
-                      return (
-                        <div key={c.id}
-                          className={isUser ? 'comment-bubble-user' : 'comment-bubble-admin'}
-                          style={{ padding: '10px 13px' }}
-                        >
-                          <div className="comment-header">
-                            <span className={isUser ? 'comment-author-user' : 'comment-author-admin'}>
-                              {isUser ? '👤' : '🛡'} {c.sender_name || c.admin_id}
-                            </span>
-                            <span className="comment-time">{formatDate(c.created_at)}</span>
-                          </div>
-                          <div className="comment-text">{c.message}</div>
-                        </div>
-                      )
-                    })}
+             {comments.map(c => {
+  const isUser = c.sender_type === 'user'
+  return (
+    <div key={c.id}
+      className={isUser ? 'comment-bubble-user' : 'comment-bubble-admin'}
+      style={{ padding: '10px 13px' }}
+    >
+      <div className="comment-header">
+        <span className={isUser ? 'comment-author-user' : 'comment-author-admin'}>
+          {isUser ? '👤' : '🛡'} {c.sender_name || c.admin_id}
+        </span>
+        <span className="comment-time">{formatDate(c.created_at)}</span>
+      </div>
+      {c.message && <div className="comment-text">{c.message}</div>}
+      {c.attachment_url && c.attachment_name && (
+        <a href={c.attachment_url} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>
+          <div className="file-chip-wrap" style={{ marginTop: 8, cursor: 'pointer' }}>
+            <span style={{ fontSize: 20 }}>{getFileIcon(c.attachment_name)}</span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="file-chip-name">{c.attachment_name}</div>
+              <div style={{ fontSize: 10, color: '#38bdf8', marginTop: 2 }}>แตะเพื่อดาวน์โหลด ↓</div>
+            </div>
+            <span className="file-chip-ext">{getFileExt(c.attachment_name)}</span>
+          </div>
+        </a>
+      )}
+    </div>
+  )
+})}
                   </div>
                 )}
 
